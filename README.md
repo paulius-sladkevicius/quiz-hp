@@ -7,6 +7,9 @@ Atidarykite `index.html` naršyklėje (geriausia – **Microsoft Edge**, nes jam
 
 Projektoriui: spauskite **Visas ekranas**. Atsakymus galima rinktis pele arba klavišais 1–4, `Backspace` – grįžti atgal.
 
+## Kepurės balsas (įrašai)
+Kepurės žodžius galima įrašyti tikru balsu: įrašų sąrašas ir pavadinimai – `balsas/IRASU-SARASAS.md`. Įdėti į `balsas/` aplanką mp3 failai groja automatiškai, kepurės burna juda pagal garsą. Pradžios ekrane parašyta, kiek įrašų rasta.
+
 ## Muzika
 Puslapyje groja originali „muzikinės dėžutės“ melodija. Jei norite filmo muzikos, įsigykite failą teisėtai ir:
 - įdėkite jį kaip `muzika/tema.mp3`, arba

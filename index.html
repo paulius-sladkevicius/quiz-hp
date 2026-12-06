@@ -351,6 +351,13 @@ h2{font:700 clamp(25px,3.3vw,38px)/1.15 "Cormorant Garamond",serif;margin:0 0 22
 /* ======== Nustatymai – keiskite čia ======== */
 const MOKYKLA = 'Herojų';                 // mokyklos pavadinimas
 const MUZIKOS_FAILAS = 'muzika/tema.mp3'; // jei šalia yra šis failas, groja jis vietoj sintezuotos melodijos
+const BALSO_APLANKAS = 'balsas/';          // čia dedami kepurės įrašai (mp3), sąrašas – balsas/IRASU-SARASAS.md
+const IRASAI = {
+ ivadas:'01-ivadas', pabaiga:'02-pabaiga', hmm:'03-hmm', lygiosios:'04-lygiosios', patekote:'05-patekote',
+ G:'06-grifu-guzta', K:'07-klastunynas', V:'08-varno-nagas', Š:'09-svilpyne',
+ aG:'10-apie-grifu-guzta', aK:'11-apie-klastunyna', aV:'12-apie-varno-naga', aŠ:'13-apie-svilpyne'
+};
+for (let i = 1; i <= 10; i++) IRASAI['q' + i] = 'klausimas-' + String(i).padStart(2, '0');
 
 const INTRO = `Sveiki atvykę į ${MOKYKLA}! Šiandien mes nuspręsime, į kokį koledžą pateks ši klasė. Taigi, pradėkime šiuos magiškus rinkimus!`;
 const FINAL = 'Baigiame mūsų magiškus klausimus, kad nuspręstume, į kokį koledžą jūs eisite.';
@@ -401,6 +408,9 @@ const Snd = {
   const ms = c.createGain(); ms.gain.value = .7; this.mus.connect(ms); ms.connect(this.rev);
   this.fx = c.createGain(); this.fx.gain.value = .9; this.fx.connect(this.master);
   const fs = c.createGain(); fs.gain.value = .45; this.fx.connect(fs); fs.connect(this.rev);
+  this.an = c.createAnalyser(); this.an.fftSize = 1024;
+  this.voice = c.createGain(); this.voice.gain.value = 1.4; this.an.connect(this.voice); this.voice.connect(this.master);
+  const vs = c.createGain(); vs.gain.value = .22; this.voice.connect(vs); vs.connect(this.rev);
   this.noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
   const d = this.noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   this.build();
@@ -519,8 +529,35 @@ const Snd = {
 };
 { const probe = new Audio(); probe.preload = 'auto'; probe.addEventListener('canplay', () => { if (!Snd.custom) { probe.loop = true; Snd.stop(); Snd.custom = probe; if (Snd.ctx) Snd.start(); } }, {once:true}); probe.addEventListener('error', () => {}); probe.src = MUZIKOS_FAILAS; }
 
+/* ======== Recorded voice clips (balsas/*.mp3) ======== */
+const clip = {};
+Object.entries(IRASAI).forEach(([k, name]) => {
+ const url = BALSO_APLANKAS + name + '.mp3';
+ const viaElement = () => { const a = new Audio(); a.preload = 'auto'; a.addEventListener('canplaythrough', () => { if (!clip[k]) { clip[k] = {el:a}; updateVoiceUI(); } }, {once:true}); a.addEventListener('error', () => {}); a.src = url; };
+ fetch(url).then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); }).then(ab => { clip[k] = {ab}; updateVoiceUI(); }).catch(viaElement);
+});
+async function decodeClip(c){
+ if (c.ab && !c.buf && Snd.ctx) { try { c.buf = await Snd.ctx.decodeAudioData(c.ab.slice(0)); } catch (e) { c.ab = null; } }
+}
+function decodeAll(){ Object.values(clip).forEach(decodeClip); }
+async function playClip(c){
+ await decodeClip(c);
+ if (c.buf) {
+  const s = Snd.ctx.createBufferSource(); s.buffer = c.buf; s.connect(Snd.an); s.start();
+  return {dur:c.buf.duration, live:true, ended:new Promise(r => s.onended = r), stop:() => { try { s.stop(); } catch (e) {} }};
+ }
+ if (c.el) {
+  const a = c.el; a.currentTime = 0; a.volume = 1;
+  const ended = new Promise(r => { a.onended = r; a.onerror = r; });
+  try { await a.play(); } catch (e) { return null; }
+  return {dur:isFinite(a.duration) ? a.duration : 4, live:false, ended, stop:() => a.pause()};
+ }
+ return null;
+}
+
 /* ======== Voice (Web Speech, Lithuanian) + talking mouth ======== */
-let ltVoice = null, voiceOn = true, gen = 0, curDone = null, speaking = 0, mt = null, subT = null;
+let ltVoice = null, voiceOn = true, gen = 0, curDone = null, speaking = 0, mt = null, subT = null, raf = 0, subQ = [];
+const tbuf = new Uint8Array(1024);
 const hasTTS = 'speechSynthesis' in window;
 function pickVoice(){
  if (!hasTTS) return updateVoiceUI();
@@ -529,15 +566,26 @@ function pickVoice(){
  updateVoiceUI();
 }
 function updateVoiceUI(){
- $('#voiceNote').textContent = ltVoice ? '' : 'Šioje naršyklėje nerasta lietuviško balso, todėl Kepurės žodžiai bus rodomi užrašais. Kad Kepurė kalbėtų garsiai, atidarykite puslapį Microsoft Edge naršyklėje.';
+ const n = Object.keys(clip).length, all = Object.keys(IRASAI).length;
+ $('#voiceNote').textContent = n ? `Kepurės įrašų rasta: ${n} iš ${all}.` + (n < all && !ltVoice ? ' Kur įrašo nėra, Kepurės žodžiai rodomi užrašais.' : '')
+  : ltVoice ? '' : 'Šioje naršyklėje nerasta lietuviško balso, todėl Kepurės žodžiai bus rodomi užrašais. Kad Kepurė kalbėtų garsiai, atidarykite puslapį Microsoft Edge naršyklėje.';
  $('#bVoice').title = ltVoice ? 'Kepurės balsas: ' + ltVoice.name : 'Lietuviško balso nerasta';
 }
 if (hasTTS) { pickVoice(); speechSynthesis.addEventListener('voiceschanged', pickVoice); } else updateVoiceUI();
 
-function mouth(on){
- clearInterval(mt); hat.classList.toggle('talking', on);
+function mouth(on, live){
+ clearInterval(mt); cancelAnimationFrame(raf); hat.classList.toggle('talking', on);
  const m = $('#mouth');
  if (!on) { m.style.transform = 'scaleY(.08)'; return; }
+ if (live && Snd.an) {
+  const loop = () => {
+   Snd.an.getByteTimeDomainData(tbuf); let e = 0;
+   for (let i = 0; i < tbuf.length; i++) { const v = (tbuf[i] - 128) / 128; e += v * v; }
+   m.style.transform = `scaleY(${Math.min(1, .08 + Math.sqrt(e / tbuf.length) * 6).toFixed(2)})`;
+   raf = requestAnimationFrame(loop);
+  };
+  loop(); return;
+ }
  mt = setInterval(() => { m.style.transform = `scaleY(${(.12 + Math.random() * .88).toFixed(2)})`; }, 105);
 }
 function typeSub(text, dur){
@@ -545,7 +593,27 @@ function typeSub(text, dur){
  let i = 0; const step = Math.max(14, dur / text.length);
  subT = setInterval(() => { i++; el.textContent = text.slice(0, i); if (i >= text.length) clearInterval(subT); }, step);
 }
-function hideSub(){ clearInterval(subT); $('#sub').classList.remove('on'); }
+function hideSub(){ clearInterval(subT); subQ.forEach(clearTimeout); subQ = []; $('#sub').classList.remove('on'); }
+const sentences = text => (text.match(/[^.!?…]+[.!?…]*/g) || [text]).map(s => s.trim()).filter(Boolean);
+async function sayClip(text, o){
+ const h = await playClip(clip[o.clip]);
+ if (!h) return false;
+ return new Promise(res => {
+  let fin = false; speaking++; Snd.duck(true); mouth(true, h.live);
+  const shown = o.show || text;
+  const done = () => {
+   if (fin) return; fin = true; h.stop(); clearTimeout(to); speaking--; mouth(false); Snd.duck(false); curDone = null;
+   if (o.sub !== false) { subQ.forEach(clearTimeout); subQ = []; clearInterval(subT); $('#sub').textContent = sentences(shown).pop(); }
+   setTimeout(() => res(true), o.gap ?? 300);
+  };
+  curDone = done; h.ended.then(done);
+  const to = setTimeout(done, (h.dur + 2) * 1000);
+  if (o.sub !== false) {
+   const parts = sentences(shown), total = parts.reduce((a, p) => a + p.length, 0); let at = 0;
+   parts.forEach(p => { const d = h.dur * 1000 * p.length / total; subQ.push(setTimeout(() => typeSub(p, d * .8), at)); at += d; });
+  }
+ });
+}
 function say(s, o){
  return new Promise(res => {
   let fin = false, to;
@@ -563,7 +631,8 @@ function say(s, o){
  });
 }
 async function talk(text, o = {}){
- const my = gen, parts = (text.match(/[^.!?…]+[.!?…]*/g) || [text]).map(s => s.trim()).filter(Boolean);
+ const my = gen, parts = sentences(text);
+ if (voiceOn && o.clip && clip[o.clip] && await sayClip(text, o)) { if (o.sub !== false && !o.keep) hideSub(); return; }
  for (const s of parts) { if (my !== gen) break; await say(s, o); }
  if (o.sub !== false && !o.keep) hideSub();
 }
@@ -639,13 +708,13 @@ function hatState(c, ms){ hat.classList.add(c); setTimeout(() => hat.classList.r
 
 async function begin(){
  $('#go').disabled = true;
- Snd.init(); Snd.start();
+ Snd.init(); Snd.start(); decodeAll();
  if (hasTTS) { try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch (e) {} }
  show(null); hat.dataset.pos = 'center'; Snd.whoosh();
  await wait(1100);
  hat.classList.remove('asleep'); hatState('wake', 1200); Snd.sparkle(8); burstAt(hat, 70);
  await wait(900);
- skipBtn.classList.add('on'); await talk(INTRO); skipBtn.classList.remove('on');
+ skipBtn.classList.add('on'); await talk(INTRO, {clip:'ivadas'}); skipBtn.classList.remove('on');
  hat.dataset.pos = 'side'; Snd.whoosh();
  await wait(700);
  idx = 0; answers = []; render(); show('quiz');
@@ -660,7 +729,8 @@ function render(){
  $('#back').disabled = idx === 0;
  card.classList.remove('leave', 'enter'); void card.offsetWidth; card.classList.add('enter');
  locked = false;
- if (voiceOn && ltVoice) setTimeout(() => { if (!locked && Q[idx][0] === q) talk(q, {sub:false, gap:0}); }, 500);
+ const qc = 'q' + (idx + 1);
+ if (voiceOn && (ltVoice || clip[qc])) setTimeout(() => { if (!locked && Q[idx][0] === q) talk(q, {sub:false, gap:0, clip:qc}); }, 500);
 }
 function pick(i){
  if (locked || !$('#quiz').classList.contains('on')) return;
@@ -687,20 +757,20 @@ async function finale(){
  show(null); $('#bar').style.width = '100%';
  hat.dataset.pos = 'center'; Snd.whoosh();
  await wait(1200);
- skipBtn.classList.add('on'); await talk(FINAL); skipBtn.classList.remove('on');
+ skipBtn.classList.add('on'); await talk(FINAL, {clip:'pabaiga'}); skipBtn.classList.remove('on');
  const sc = {G:0,K:0,V:0,Š:0}; answers.forEach(a => sc[a]++);
  const max = Math.max(...Object.values(sc)), top = Object.keys(sc).filter(k => sc[k] === max);
  let k = top[0];
  if (top.length > 1) {
-  await talk('Oho! Taškų po lygiai – jūs tinkate ne vienam koledžui. Pasirinkite patys!');
+  await talk('Oho! Taškų po lygiai – jūs tinkate ne vienam koledžui. Pasirinkite patys!', {clip:'lygiosios'});
   hat.dataset.pos = 'side'; k = await chooseTie(top); show(null); hat.dataset.pos = 'center'; await wait(1200);
  } else {
-  hat.classList.add('think'); await talk('Hmm… Taip, taip… Viskas aišku!'); hat.classList.remove('think');
+  hat.classList.add('think'); await talk('Hmm… Taip, taip… Viskas aišku!', {clip:'hmm'}); hat.classList.remove('think');
  }
- await talk('Džiaugsmingai sakau, kad jūs patekote į…', {keep:true});
+ await talk('Džiaugsmingai sakau, kad jūs patekote į…', {keep:true, clip:'patekote'});
  hat.classList.add('shake'); await Snd.drumroll(2600); hat.classList.remove('shake');
  Snd.fanfare(); burstAt(hat, 120, [H[k].c[0], H[k].c[2], '#fff6dc']);
- talk(H[k].acc + '!', {show:H[k].acc.toUpperCase() + '!', rate:.85});
+ talk(H[k].acc + '!', {show:H[k].acc.toUpperCase() + '!', rate:.85, clip:k, keep:true});
  await wait(1600);
  reveal(k, sc);
 }
@@ -722,7 +792,7 @@ function reveal(k, sc){
  hat.dataset.pos = 'side'; show('result');
  confettiCols = [h.c[0], h.c[2], h.c[1], '#fff6dc']; confettiUntil = performance.now() + 7000;
  setTimeout(() => { const r = $('#crest').getBoundingClientRect(); burst(r.left + r.width / 2, r.top + r.height / 2, 140, [h.c[2], '#fff6dc', h.c[0]], 9); Snd.sparkle(10); }, 700);
- setTimeout(() => talk(h.desc, {sub:false}), 2600);
+ setTimeout(() => { if (!$('#result').classList.contains('on')) return; hush(); talk(h.desc, {sub:false, clip:'a' + k}); }, 2600);
 }
 function restart(){
  hush(); hideSub(); confettiCols = null;
