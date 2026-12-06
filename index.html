@@ -145,11 +145,25 @@ h2{font:700 clamp(25px,3.3vw,38px)/1.15 "Cormorant Garamond",serif;margin:0 0 22
 .tally div{flex:1 1 140px;padding:8px 12px;border-radius:12px;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.1);font:700 14px Cinzel,serif;text-align:left}
 .tally em{float:right;font-style:normal}
 .tally u{display:block;height:5px;margin-top:6px;border-radius:5px;text-decoration:none}
-.result-actions{animation:fade 1s 2.6s both}
+.result-actions{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:14px;animation:fade 1s 2.6s both}
+.result-actions .ghost{min-height:52px;padding:10px 22px;font-size:16px;background:rgba(10,8,24,.7)}
+.review{list-style:none;counter-reset:q;max-width:780px;margin:24px auto 10px;padding:0;text-align:left;display:grid;gap:10px}
+.review[hidden]{display:none}
+.review{scroll-margin-top:72px}
+#hat{transition-property:left,top,width,opacity}
+.review li{counter-increment:q;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:14px 16px;border-radius:14px;background:linear-gradient(rgba(22,17,44,.86),rgba(10,8,24,.92));border:1px solid rgba(231,189,98,.25);border-left:5px solid var(--hc);animation:fade .5s both}
+.review li::before{content:counter(q);grid-row:span 2;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;border:1px solid var(--gold);font:700 15px Cinzel,serif;color:var(--gold)}
+.review .rq{font-size:16px;color:var(--dim);line-height:1.25}
+.review .ra{font-weight:700;font-size:20px;line-height:1.2;grid-column:2}
+.review .rh{grid-column:3;grid-row:1 / span 2;padding:6px 12px;border-radius:999px;font:700 14px Cinzel,serif;white-space:nowrap;background:rgba(0,0,0,.4);border:1px solid var(--hc);color:var(--ht)}
+.review li.win{box-shadow:0 0 0 1px var(--hc),0 0 22px rgba(0,0,0,.4)}
+@media(max-width:620px){.review li{grid-template-columns:auto minmax(0,1fr)}.review .rh{grid-column:2;grid-row:auto;justify-self:start}}
 @media(max-width:900px){
  #hat[data-pos=side]{left:64px;top:62px;width:108px}
  #quiz,#result,#tie{padding-left:4vw;padding-top:130px}
  #bubble{left:96%;top:10%;font-size:17px}
+ .review{scroll-margin-top:64px}
+ body.reviewing #hat{opacity:0;pointer-events:none}
 }
 @media(max-width:620px){
  .opts{grid-template-columns:minmax(0,1fr)}
@@ -342,7 +356,8 @@ h2{font:700 clamp(25px,3.3vw,38px)/1.15 "Cormorant Garamond",serif;margin:0 0 22
   <h1 id="hname"></h1>
   <p id="hdesc"></p>
   <div class="tally" id="tally"></div>
-  <div class="result-actions"><button class="go" id="again">Pradėti iš naujo</button></div>
+  <div class="result-actions"><button class="ghost" id="revBtn" aria-expanded="false" aria-controls="review">Peržiūrėti atsakymus</button><button class="go" id="again">Pradėti iš naujo</button></div>
+  <ol class="review" id="review" hidden></ol>
  </div>
 </section>
 
@@ -700,7 +715,7 @@ function crest(k, id){
 }
 
 /* ======== Flow ======== */
-let idx = 0, answers = [], locked = false;
+let idx = 0, answers = [], picks = [], locked = false;
 const screens = ['start','quiz','tie','result'];
 const show = id => screens.forEach(s => $('#' + s).classList.toggle('on', s === id));
 const skipBtn = $('#skip');
@@ -717,7 +732,7 @@ async function begin(){
  skipBtn.classList.add('on'); await talk(INTRO, {clip:'ivadas'}); skipBtn.classList.remove('on');
  hat.dataset.pos = 'side'; Snd.whoosh();
  await wait(700);
- idx = 0; answers = []; render(); show('quiz');
+ idx = 0; answers = []; picks = []; render(); show('quiz');
 }
 function render(){
  const [q, opts] = Q[idx], card = $('#card');
@@ -736,14 +751,14 @@ function pick(i){
  if (locked || !$('#quiz').classList.contains('on')) return;
  locked = true; hush();
  const btn = $('#opts').children[i]; if (!btn) { locked = false; return; }
- answers[idx] = Q[idx][1][i][1];
+ answers[idx] = Q[idx][1][i][1]; picks[idx] = i;
  btn.classList.add('picked'); burstAt(btn, 45); Snd.sparkle();
  const b = $('#bubble'); b.textContent = rand(COMMENTS); b.classList.add('on'); clearTimeout(b._t); b._t = setTimeout(() => b.classList.remove('on'), 1500);
  hatState('nod', 700); if (!speaking) { mouth(true); setTimeout(() => { if (!speaking) mouth(false); }, 650); }
  setTimeout(() => $('#card').classList.add('leave'), 650);
  setTimeout(() => { idx++; if (idx < Q.length) render(); else finale(); }, 1050);
 }
-function back(){ if (locked || idx === 0) return; hush(); idx--; answers.length = idx; render(); }
+function back(){ if (locked || idx === 0) return; hush(); idx--; answers.length = idx; picks.length = idx; render(); }
 
 function chooseTie(keys){
  return new Promise(res => {
@@ -788,6 +803,15 @@ function reveal(k, sc){
  const tot = answers.length || 1;
  $('#tally').innerHTML = Object.keys(H).map(x => `<div><span></span><em>${sc[x]}</em><u style="width:${Math.max(4, sc[x] / tot * 100)}%;background:${H[x].c[0] === '#f1c53c' ? H[x].c[0] : H[x].c[2]}"></u></div>`).join('');
  [...$('#tally').children].forEach((d, i) => { const x = Object.keys(H)[i]; d.firstChild.textContent = H[x].a + ' ' + H[x].name; });
+ const rv = $('#review'); rv.hidden = true; rv.innerHTML = ''; $('#revBtn').setAttribute('aria-expanded', 'false'); $('#revBtn').textContent = 'Peržiūrėti atsakymus';
+ Q.forEach(([q, opts], i) => {
+  const o = opts[picks[i]]; if (!o) return;
+  const hk = o[1], hh = H[hk], li = document.createElement('li');
+  li.style.setProperty('--hc', hh.c[0]); li.style.setProperty('--ht', hk === 'Š' ? hh.c[0] : hh.c[2]);
+  li.style.animationDelay = (i * .05) + 's'; if (hk === k) li.classList.add('win');
+  [['rq', q], ['ra', o[0]], ['rh', hh.a + ' ' + hh.name]].forEach(([c, t]) => { const e = document.createElement('div'); e.className = c; e.textContent = t; li.appendChild(e); });
+  rv.appendChild(li);
+ });
  $('#resInner').classList.remove('reveal'); void $('#resInner').offsetWidth; $('#resInner').classList.add('reveal');
  hat.dataset.pos = 'side'; show('result');
  confettiCols = [h.c[0], h.c[2], h.c[1], '#fff6dc']; confettiUntil = performance.now() + 7000;
@@ -795,6 +819,7 @@ function reveal(k, sc){
  setTimeout(() => { if (!$('#result').classList.contains('on')) return; hush(); talk(h.desc, {sub:false, clip:'a' + k}); }, 2600);
 }
 function restart(){
+ document.body.classList.remove('reviewing');
  hush(); hideSub(); confettiCols = null;
  const root = document.documentElement.style; root.setProperty('--tint', '#2a2457');
  hat.dataset.pos = 'start'; hat.classList.add('asleep'); $('#go').disabled = false; show('start');
@@ -802,6 +827,11 @@ function restart(){
 
 $('#go').onclick = begin;
 $('#again').onclick = restart;
+$('#revBtn').onclick = e => {
+ const rv = $('#review'), open = rv.hidden; rv.hidden = !open; document.body.classList.toggle('reviewing', open);
+ e.currentTarget.setAttribute('aria-expanded', open); e.currentTarget.textContent = open ? 'Slėpti atsakymus' : 'Peržiūrėti atsakymus';
+ if (open) { rv.querySelectorAll('li').forEach(li => { li.style.animation = 'none'; void li.offsetWidth; li.style.animation = ''; }); setTimeout(() => rv.scrollIntoView({behavior:'smooth', block:'start'}), 50); }
+};
 $('#back').onclick = back;
 $('#opts').onclick = e => { const b = e.target.closest('.opt'); if (b) pick(+b.dataset.i); };
 skipBtn.onclick = hush;
